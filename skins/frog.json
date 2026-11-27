@@ -1,0 +1,13 @@
+{
+  "torso": "round",
+  "behind": [
+    ["ellipse", -21, 20, 11, 5, "shade"],
+    ["ellipse", 21, 20, 11, 5, "shade"],
+    ["ellipse", -12, -12, 12, 12, "body"],
+    ["ellipse", 12, -12, 12, 12, "body"]
+  ],
+  "front": [
+    ["ellipse", -21, 6, 3, 2, "pink"],
+    ["ellipse", 21, 6, 3, 2, "pink"]
+  ]
+}

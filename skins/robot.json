@@ -1,0 +1,17 @@
+{
+  "torso": "box",
+  "behind": [
+    ["rect", -20, 19, 12, 6, "grey"],
+    ["rect", 9, 19, 12, 6, "grey"],
+    ["rect", -1, -26, 3, 7, "grey"],
+    ["ellipse", 0, -26, 3, 3, "red"],
+    ["rect", -31, -6, 6, 12, "grey"],
+    ["rect", 26, -6, 6, 12, "grey"]
+  ],
+  "front": [
+    ["rect", -22, -18, 3, 3, "shade"],
+    ["rect", 20, -18, 3, 3, "shade"],
+    ["rect", -22, 15, 3, 3, "shade"],
+    ["rect", 20, 15, 3, 3, "shade"]
+  ]
+}

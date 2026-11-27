@@ -8,6 +8,16 @@
   "night_brightness": 0.35,
   "hat": "auto",
   "stranger_learn_hours": 24,
+  "skin": "blob",
+  "evolution": true,
+  "occasions": true,
+  "report_time": "21:00",
+  "vpn_interfaces": [
+    "wgsrv"
+  ],
+  "vpn_client_interfaces": [
+    "wgclt"
+  ],
   "internet_hosts": [
     "1.1.1.1",
     "8.8.8.8"

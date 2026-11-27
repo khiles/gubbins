@@ -18,6 +18,10 @@ main() {
     curl -fsSL "$REPO/lcdpet.py" -o "$DIR/new.py"
     curl -fsSL "$REPO/gubbins.service" -o "$DIR/new.service"
     python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$DIR/new.py"
+    mkdir -p "$DIR/skins"
+    for skin in cat frog robot; do
+        curl -fsSL "$REPO/skins/$skin.json" -o "$DIR/skins/$skin.json"
+    done
     mv "$DIR/new.py" "$DIR/lcdpet.py"
     mv "$DIR/new.service" "$UNIT"
     systemctl daemon-reload

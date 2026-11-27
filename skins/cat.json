@@ -1,0 +1,20 @@
+{
+  "torso": "round",
+  "behind": [
+    ["ellipse", -14, 21, 7, 4, "body"],
+    ["ellipse", 14, 21, 7, 4, "body"],
+    ["ellipse", 28, 13, 6, 3, "body"],
+    ["ellipse", 32, 6, 3, 8, "body"],
+    ["triangle", -25, -7, -19, -26, -6, -19, "body"],
+    ["triangle", 25, -7, 19, -26, 6, -19, "body"],
+    ["triangle", -21, -13, -19, -23, -11, -19, "pink"],
+    ["triangle", 21, -13, 19, -23, 11, -19, "pink"]
+  ],
+  "front": [
+    ["rect", -31, 3, 12, 1, "white"],
+    ["rect", -30, 8, 11, 1, "white"],
+    ["rect", 20, 3, 12, 1, "white"],
+    ["rect", 20, 8, 11, 1, "white"],
+    ["triangle", -3, 3, 3, 3, 0, 6, "pink"]
+  ]
+}

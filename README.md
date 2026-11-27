@@ -30,6 +30,13 @@ A small creature who lives on the front screen of your **UniFi Cloud Gateway Fib
 | Wears hats | Santa in December, party hat on a new download record |
 | Dims | 22:00 to 07:00 |
 | Announces messages | You tell him to |
+| Gives a daily report, then bed | 21:00: data eaten, peak speed, outages, streak |
+| Counts calm days | Resets after an outage or a failing service |
+| Raises a shield | Your outgoing WireGuard VPN tunnel is up |
+| Grabs a shovel | Someone has tunnelled in to your WireGuard VPN server |
+| Announces a new address | Your WAN IP changes |
+| Grows up | Egg for an hour, baby for a week, then bow tie (14 days), glasses (30), crown (100) |
+| Celebrates | His birthday, Halloween and New Year |
 
 The screen also shows the time, download and upload speeds, temperature and ping.
 
@@ -59,13 +66,49 @@ Keep service names to 8 characters. Restart after editing: `systemctl restart gu
 
 `hat` can be `auto`, `santa`, `party` or `none`.
 
+| Setting | Does |
+|---|---|
+| `report_time` | When the daily report shows. Use `""` to turn it off |
+| `evolution` | `false` keeps him adult with no accessories |
+| `occasions` | `false` skips birthday, Halloween and New Year |
+| `vpn_interfaces` | Name prefixes of VPN server interfaces (shovel). Use `[]` to turn it off |
+| `vpn_client_interfaces` | Name prefixes of outgoing tunnels (shield). Use `[]` to turn it off |
+
+The shield and shovel only see WireGuard. The shovel has had no testing against a real connection yet. It stays for up to ten minutes after a visitor goes quiet, and the shield drops after five minutes without a handshake (sooner if the tunnel is switched off).
+
+## Skins
+
+Pick `blob`, `cat`, `frog` or `robot`:
+
+```sh
+python3 /data/lcdpet/lcdpet.py skin cat
+```
+
+![The four skins](docs/skins.png)
+
+### Make your own
+
+Copy `skins/cat.json`, rename it and move the shapes about. Skins are plain data, not code.
+
+- `torso` is `round` or `box`
+- `behind` is drawn under the torso, `front` over the face (40 shapes each at most)
+- Shapes: `["ellipse", x, y, rx, ry, colour]`, `["rect", x, y, width, height, colour]`, `["triangle", x1, y1, x2, y2, x3, y3, colour]`
+- Positions are relative to the middle of the body, from -50 to 50
+- Colours: `body`, `shade`, `black`, `white`, `grey`, `red`, `gold`, `blue`, `pink` or `#rrggbb`
+
+Run the tests before sharing: they check your creature fits the window.
+
+## Home Assistant
+
+See [docs/home-assistant.md](docs/home-assistant.md) to have him announce doorbells and washing.
+
 ## Talk to him
 
 On the gateway:
 
 ```sh
 python3 /data/lcdpet/lcdpet.py say KETTLE IS ON
-python3 /data/lcdpet/lcdpet.py test ghost   # or alert, stranger, party, santa, night
+python3 /data/lcdpet/lcdpet.py test ghost   # run "test" on its own for the full list
 ```
 
 From another machine:

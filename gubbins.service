@@ -1,0 +1,14 @@
+[Unit]
+Description=Gubbins LCD creature
+After=multi-user.target
+
+[Service]
+ExecStartPre=/bin/sleep 60
+ExecStart=/usr/bin/python3 /data/lcdpet/lcdpet.py
+Restart=always
+RestartSec=10
+TimeoutStartSec=180
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

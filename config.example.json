@@ -1,0 +1,32 @@
+{
+  "quiet_mbps": 1.0,
+  "busy_mbps": 100.0,
+  "panic_mbps": 1000.0,
+  "lag_ms": 80,
+  "night_start": "22:00",
+  "night_end": "07:00",
+  "night_brightness": 0.35,
+  "hat": "auto",
+  "stranger_learn_hours": 24,
+  "internet_hosts": [
+    "1.1.1.1",
+    "8.8.8.8"
+  ],
+  "services": [
+    {
+      "name": "NAS",
+      "check": "ping",
+      "target": "192.168.1.10"
+    },
+    {
+      "name": "PROXMOX",
+      "check": "tcp",
+      "target": "192.168.1.20:8006"
+    },
+    {
+      "name": "WEBSITE",
+      "check": "http",
+      "target": "https://example.com"
+    }
+  ]
+}

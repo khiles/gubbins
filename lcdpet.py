@@ -7,6 +7,7 @@ Pure standard library. Pauses udr-ui while running, resumes it on exit.
   python3 lcdpet.py say HELLO       make the running Gubbins announce something
   echo "hi" | python3 lcdpet.py say -
   python3 lcdpet.py test ghost      fake an event (run "test" alone for the list)
+  python3 lcdpet.py test boot       replay the wake-up routine
   python3 lcdpet.py skin cat        change creature (run "skin" alone for the list)
   python3 lcdpet.py allow-key "ssh-ed25519 AAAA..."
                                     let one SSH key send messages and nothing else
@@ -56,6 +57,8 @@ BODY = {
     "newip": rgb(255, 215, 90),
     "shield": rgb(80, 200, 255),
     "exposed": rgb(240, 150, 90),
+    "update": rgb(255, 160, 35),
+    "fresh": rgb(90, 235, 140),
 }
 BROWN = rgb(165, 105, 55)
 PUMPKIN = rgb(255, 135, 20)
@@ -63,7 +66,8 @@ CREAM = rgb(245, 232, 200)
 SKIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skins")
 AUTH_KEYS = os.environ.get("GUBBINS_AUTH_KEYS", "/root/.ssh/authorized_keys")
 TESTS = ("ghost", "alert", "stranger", "vpn", "shield", "shielddown", "newip", "report",
-         "party", "santa", "halloween", "newyear", "birthday", "egg", "night")
+         "party", "santa", "halloween", "newyear", "birthday", "egg", "night",
+         "boot", "update", "fresh")
 RED = rgb(220, 30, 40)
 GOLD = rgb(255, 220, 60)
 
@@ -85,6 +89,7 @@ DEFAULTS = {
     "night_start": "22:00",
     "night_end": "07:00",
     "night_brightness": 0.35,
+    "night_screen_off": True,  # switch the backlight off while he sleeps
     "hat": "auto",
     "stranger_learn_hours": 24,
     "skin": "blob",
@@ -94,9 +99,24 @@ DEFAULTS = {
     "vpn_interfaces": ["wgsrv"],
     "vpn_client_interfaces": ["wgclt"],
     "internet_hosts": ["1.1.1.1", "8.8.8.8"],
+    "update_commands": ["ubnt-upgrade", "ubnt-fwupdate", "fwupdate", "fwupdate.real"],
+    "update_secs": 12,
     "services": [],  # add your own in config.json (see config.example.json)
 }
 REPORT_SECS = 60
+WAKE_SECS = 18
+FRESH_SECS = 30
+PENDING_SECS = 6 * 3600  # how long an 'update ready' note lasts without being renewed
+UPDATE_GONE_SECS = 60  # updater vanished without a reboot: take the screen back
+UPDATE_MAX_SECS = 1800  # longer than this and it isn't really an update
+SHELLS = ("sh", "bash", "dash", "ash", "python", "python3", "perl")
+# ubnt-systool locks this with its process ID while updating, and keeps the stage
+# in fwupdate.status.<pid> alongside
+FW_LOCK = os.environ.get("GUBBINS_FWLOCK", "/var/run/fwupdate.pid")
+STAGES = {"downloading": "DOWNLOADING", "checking": "CHECKING IT",
+          "moving": "MOVING BOXES", "updater-extracting": "UNPACKING",
+          "updater-top-running": "FLASHING...", "updater-bottom-running": "FLASHING...",
+          "updating": "HERE WE GO"}
 HATCH_SECS = 3600
 CMD_FILE = os.environ.get("GUBBINS_CMD", "/tmp/gubbins.cmd")
 
@@ -190,8 +210,17 @@ def check_skin(data):
     """Return a tidy copy of a skin, or raise ValueError."""
     if not isinstance(data, dict) or data.get("torso", "round") not in ("round", "box"):
         raise ValueError("a skin needs torso 'round' or 'box'")
-    skin = {"torso": data.get("torso", "round")}
-    for layer in ("behind", "front"):
+    skin = {"torso": data.get("torso", "round"), "outfit": data.get("outfit") is True}
+    say = data.get("say", {})
+    if not isinstance(say, dict) or len(say) > 100 or not all(
+            type(new) is str and 0 < len(new) <= 14 and set(new) <= set(FONT)
+            for new in say.values()):
+        raise ValueError("say maps a caption to new text: up to 14 characters, capitals only")
+    skin["say"] = say
+    if "torso_colour" in data:  # a bodysuit, say, instead of the mood colour
+        colour(data["torso_colour"], BLACK)
+        skin["torso_colour"] = data["torso_colour"]
+    for layer in ("behind", "mid", "front", "hold"):
         shapes = data.get(layer, [])
         if not isinstance(shapes, list) or len(shapes) > 40:
             raise ValueError("%s must be a list of at most 40 shapes" % layer)
@@ -283,6 +312,24 @@ def shovel(cv, bob):
     cv.triangle([(69, 46 + bob), (79, 46 + bob), (74, 53 + bob)], GREY)
 
 
+def mug(cv, tick):
+    cv.rect(74, 41, 13, 13, WHITE)
+    cv.rect(74, 41, 13, 3, BROWN)
+    cv.rect(87, 43, 4, 2, WHITE)
+    cv.rect(89, 45, 2, 5, WHITE)
+    cv.rect(87, 50, 4, 2, WHITE)
+    for n in range(2):
+        for i in range(4):
+            wobble = (tick // 2 + i + n) % 2 * 2
+            cv.rect(76 + n * 6 + wobble, 37 - i * 3, 2, 2, GREY)
+
+
+def spanner(cv, bob):
+    cv.rect(10, 37 + bob, 5, 15, GREY)
+    cv.ellipse(12, 32 + bob, 7, 7, GREY)
+    cv.rect(10, 25 + bob, 5, 8, BLACK)
+
+
 def cake(cv, tick):
     cv.rect(75, 52, 17, 2, GREY)
     cv.rect(77, 44, 13, 8, UP)
@@ -293,7 +340,7 @@ def cake(cv, tick):
 
 def fireworks(cv, tick):
     rays = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1))
-    for n, (x, y) in enumerate(((80, 17), (78, 40), (16, 20))):
+    for n, (x, y) in enumerate(((80, 17), (78, 40), (17, 20))):
         r = (tick + n * 3) % 9
         c = (GOLD, UP, DOWN)[(n + tick // 9) % 3]
         for dx, dy in rays:
@@ -308,6 +355,12 @@ def hat(cv, kind, cx, top):
         cv.rect(cx + 8, top - 6, 7, 3, RED)
         cv.ellipse(cx + 16, top - 2, 3, 3, WHITE)
         cv.rect(cx - 15, top + 1, 31, 4, WHITE)
+    elif kind == "hardhat":
+        for i in range(10):
+            half = int(15 * (1 - ((9 - i) / 10) ** 2) ** 0.5)
+            cv.rect(cx - half, top - 6 + i, half * 2 + 1, 1, GOLD)
+        cv.rect(cx - 19, top + 3, 39, 3, GOLD)
+        cv.rect(cx - 2, top - 6, 5, 9, WHITE)
     elif kind == "party":
         for i in range(10):
             cv.rect(cx - i * 3 // 4, top - 6 + i, i * 3 // 2 + 1, 1,
@@ -334,6 +387,11 @@ def creature(cv, view, t, hot=False):
     girth, hat_kind = view.get("girth", 0), view.get("hat")
     stage, occasion = view.get("stage", "adult"), view.get("occasion")
     skin = view.get("skin") or BLOB
+    age = view.get("age_days", 0)
+    stalk = occasion == "halloween"
+    if skin.get("outfit"):  # dressed already: always grown up, no extra accessories
+        stage, age, stalk = "adult", 0, False
+        hat_kind = hat_kind if hat_kind == "hardhat" else None
     tick = int(t * 4)
     if mood == "ghost":
         ghost(cv, tick)
@@ -349,11 +407,16 @@ def creature(cv, view, t, hot=False):
         breathe = (tick // 4) % 2
         ry -= 3 - breathe
         cy += 4 - breathe
+    elif antic in ("stretch", "coffee"):
+        if antic == "stretch":  # squash, then reach for the ceiling
+            wide = tick % 6 < 3
+            rx, ry = (rx + 8, ry - 4) if wide else (rx - 5, ry + 1)
+            cy += 4 if wide else 0
     elif mood in ("chill", "queasy", "stranger", "report", "exposed"):
         cy += (tick // 3) % 2
         if antic == "hiccup":
             cx += 3 if tick % 5 == 0 else 0
-    elif mood in ("busy", "msg", "vpn", "newip", "shield"):
+    elif mood in ("busy", "msg", "vpn", "newip", "shield", "update", "fresh"):
         cy += tick % 2 * 2
     elif mood == "party":
         cy += tick % 2 * 3
@@ -366,17 +429,36 @@ def creature(cv, view, t, hot=False):
     body = PUMPKIN if occasion == "halloween" else BODY[mood]
     sy = ry / 22
     draw_shapes(cv, skin["behind"], cx, cy, sx, sy, body)
+    torso = colour(skin.get("torso_colour", "body"), body)
     if skin["torso"] == "box":
         for inset, drop in ((9, 1), (5, 4), (2, 8)):  # stepped corners
-            cv.rect(cx - rx + inset, cy - ry + drop, (rx - inset) * 2 + 1, (ry - drop) * 2 + 1, body)
+            cv.rect(cx - rx + inset, cy - ry + drop, (rx - inset) * 2 + 1, (ry - drop) * 2 + 1, torso)
     else:
-        cv.ellipse(cx, cy, rx, ry, body)
+        cv.ellipse(cx, cy, rx, ry, torso)
     if occasion == "halloween":
         for x in (-rx * 2 // 3, rx * 2 // 3):
             cv.rect(cx + x, cy - ry // 2, 2, ry, colour("shade", body))
 
+    draw_shapes(cv, skin.get("mid", []), cx, cy, sx, sy, body)  # under the face
     lx, rxe, ey = cx - 12, cx + 12, cy - 5
-    if mood == "sleep":
+    if antic == "peek":
+        cv.rect(lx - 5, ey + 1, 11, 2, BLACK)
+        cv.ellipse(rxe, ey, 6, 5, WHITE)
+        cv.ellipse(rxe - 2 + (tick // 3) % 2 * 4, ey + 1, 3, 3, BLACK)
+        cv.rect(cx - 4, cy + 10, 9, 2, BLACK)
+        cv.text(80, 12, "?", GREY, 3)
+    elif antic in ("stretch", "coffee"):
+        for x in (lx, rxe):  # eyes squeezed happily shut
+            cv.rect(x - 5, ey + 1, 3, 2, BLACK)
+            cv.rect(x - 2, ey - 1, 5, 2, BLACK)
+            cv.rect(x + 3, ey + 1, 3, 2, BLACK)
+        if antic == "stretch":
+            cv.ellipse(cx, cy + 10, 5, 4 + tick % 2, BLACK)
+        else:
+            cv.rect(cx - 6, cy + 10, 13, 2, BLACK)
+            cv.rect(cx - 8, cy + 8, 3, 2, BLACK)
+            cv.rect(cx + 6, cy + 8, 3, 2, BLACK)
+    elif mood == "sleep":
         for x in (lx, rxe):
             cv.rect(x - 5, ey + 1, 11, 2, BLACK)
         cv.ellipse(cx, cy + 9, 2 + (tick // 4) % 2, 2, BLACK)
@@ -408,7 +490,7 @@ def creature(cv, view, t, hot=False):
             cv.rect(cx - 6, cy + 10, 13, 2, BLACK)
             cv.rect(cx - 8, cy + 8, 3, 2, BLACK)
             cv.rect(cx + 6, cy + 8, 3, 2, BLACK)
-    elif mood == "busy":
+    elif mood in ("busy", "update"):
         look = (-3, 0, 3, 0)[tick % 4]
         for x in (lx, rxe):
             cv.ellipse(x, ey, 7, 6, WHITE)
@@ -423,14 +505,14 @@ def creature(cv, view, t, hot=False):
             cv.rect(x - 7, ey - 7, 15, 3, BLACK)
         cv.rect(cx - 5, cy + 10, 11, 2, BLACK)
         cv.text(80, 10, "?", WHITE, 3)
-    elif mood in ("msg", "party", "vpn", "newip", "shield"):
+    elif mood in ("msg", "party", "vpn", "newip", "shield", "fresh"):
         for x in (lx, rxe):
             cv.ellipse(x, ey, 6, 7, WHITE)
             cv.ellipse(x, ey + 1, 3, 4, BLACK)
         cv.ellipse(cx, cy + 10, 8, 3 + tick % 2 * 3, BLACK)
         if mood == "newip" and tick % 4 < 3:
             cv.text(82, 14, "!", WHITE, 4)
-        if mood == "party":
+        if mood in ("party", "fresh"):
             for n in range(9):
                 cv.rect(74 + (n * 7) % 16, 8 + (tick * 3 + n * 11) % 44, 2, 2,
                         (GOLD, DOWN, WHITE)[n % 3])
@@ -447,7 +529,10 @@ def creature(cv, view, t, hot=False):
             cv.text(82, 14, "!", GOLD, 4)
 
     draw_shapes(cv, skin["front"], cx, cy, sx, sy, body)
-    age = view.get("age_days", 0)
+    hands_full = (view.get("shovel") or antic in ("ball", "coffee")
+                  or (occasion == "birthday" and mood in ("chill", "sleep", "party")))
+    if not hands_full:
+        draw_shapes(cv, skin.get("hold", []), cx, cy, sx, sy, body)
     if mood == "report" or (age >= 30 and mood not in ("sleep", "panic", "alert")):
         glasses(cv, lx, rxe, ey)
     if age >= 14:
@@ -464,13 +549,17 @@ def creature(cv, view, t, hot=False):
     top = cy - ry
     if hat_kind:
         hat(cv, hat_kind, cx, top)
-    elif occasion == "halloween":
+    elif stalk:
         cv.rect(cx - 2, top - 6, 4, 8, rgb(90, 140, 40))
         cv.ellipse(cx + 6, top - 3, 5, 2, rgb(90, 190, 60))
     elif age >= 100:
         cv.rect(cx - 10, top - 1, 21, 4, GOLD)
         for x in (-10, 0, 10):
             cv.triangle([(cx + x - 4, top - 1), (cx + x, top - 7), (cx + x + 4, top - 1)], GOLD)
+    if antic == "coffee":
+        mug(cv, tick)
+    if mood == "update":
+        spanner(cv, (0, 4)[tick // 2 % 2])
     if view.get("shield"):
         shield(cv)
     if view.get("shovel"):
@@ -523,21 +612,91 @@ def dim(buf, level):
     return b"".join(out)
 
 
+class Backlight:
+    """Switches the screen's backlight off while Gubbins sleeps. The original
+    setting is written to a file first, so even a crash is put right at the next start."""
+
+    def __init__(self, folder, real):
+        self.dir = None
+        self.keep = os.path.join(folder, "backlight.orig")
+        self.off = False
+        if not real:
+            return
+        try:
+            names = sorted(os.listdir("/sys/class/backlight"))
+            if names:
+                self.dir = os.path.join("/sys/class/backlight", names[0])
+        except OSError:
+            pass
+        self.restore()  # a crash may have left the screen off
+
+    def _read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read().strip()
+
+    def _write(self, name, value):
+        with open(os.path.join(self.dir, name), "w") as f:
+            f.write(str(value))
+
+    def restore(self):
+        if not self.dir:
+            return
+        try:
+            with open(self.keep) as f:
+                level, power = f.read().split()
+            self._write("bl_power", power)
+            self._write("brightness", level)
+            os.remove(self.keep)
+        except (OSError, ValueError):
+            pass
+        self.off = False
+
+    def set(self, off):
+        if not self.dir or off == self.off:
+            return
+        try:
+            if off:
+                if not os.path.exists(self.keep):
+                    with open(self.keep, "w") as f:
+                        f.write("%s %s\n" % (self._read("brightness"), self._read("bl_power")))
+                self._write("brightness", 0)
+                self._write("bl_power", 1)
+                self.off = True
+            else:
+                self.restore()
+        except OSError as e:
+            log("Can't switch the backlight: %s" % e)
+            self.dir = None  # give up quietly, the dim screen still works
+
+
 def render(view, t, down, up, temp, ping):
     cv = Canvas()
     mood = view["mood"]
     hot = temp is not None and temp >= 85
     creature(cv, view, t, hot)
     cv.text(94, 10, time.strftime("%H:%M"), WHITE)
-    cv.arrow(94, 22, DOWN)
-    cv.text(102, 22, fmt_rate(down), DOWN)
-    cv.arrow(94, 34, UP, up=True)
-    cv.text(102, 34, fmt_rate(up), UP)
-    if ping is not None and int(t // 4) % 2:
-        cv.text(94, 46, "%dMS" % min(ping, 999), BODY["queasy"] if mood == "queasy" else GREY)
-    elif temp is not None:
-        cv.text(94, 46, "%.0fC" % temp, BODY["panic"] if hot else GREY)
-    line = view["caption"][:14]
+    if view.get("bar"):
+        label, done = view["bar"]
+        cv.text(94, 23, label, BODY[mood])
+        cv.rect(94, 36, 48, 10, GREY)
+        cv.rect(95, 37, 46, 8, BG)
+        if done is None:  # we don't know how far along it is, so don't pretend
+            cv.rect(96 + int(t * 4) * 6 % 34, 38, 10, 6, BODY[mood])
+        else:
+            cv.rect(96, 38, int(44 * min(1, max(0, done))), 6, BODY[mood])
+    else:
+        cv.arrow(94, 22, DOWN)
+        cv.text(102, 22, fmt_rate(down), DOWN)
+        cv.arrow(94, 34, UP, up=True)
+        cv.text(102, 34, fmt_rate(up), UP)
+        if ping is not None and int(t // 4) % 2:
+            cv.text(94, 46, "%dMS" % min(ping, 999), BODY["queasy"] if mood == "queasy" else GREY)
+        elif temp is not None:
+            cv.text(94, 46, "%.0fC" % temp, BODY["panic"] if hot else GREY)
+    line = view["caption"]
+    if mood != "msg":  # a skin can put things its own way, but not your messages
+        line = (view.get("skin") or BLOB).get("say", {}).get(line, line)
+    line = line[:14]
     cv.text((W - (len(line) * 8 - 2)) // 2, 61, line, BODY[mood])
     if view.get("dim"):
         return dim(cv.buf, view["dim"])
@@ -581,23 +740,29 @@ def cpu_temp():
     return max(temps) if temps else None
 
 
-def ui_pids():
+def processes():
+    """(pid, argv) for everything running."""
     found = []
     for d in os.listdir("/proc"):
         if not d.isdigit():
             continue
         try:
             with open("/proc/%s/cmdline" % d, "rb") as f:
-                exe = f.read().split(b"\0")[0]
+                raw = f.read()
         except OSError:
             continue
-        if os.path.basename(exe) == b"udr-ui":
-            found.append(int(d))
+        if raw:
+            found.append((int(d), raw.decode("utf-8", "replace").rstrip("\0").split("\0")))
     return found
 
 
-def signal_ui(sig):
-    for pid in ui_pids():
+def ui_pids(procs=None):
+    procs = processes() if procs is None else procs
+    return [pid for pid, argv in procs if os.path.basename(argv[0]) == "udr-ui"]
+
+
+def signal_ui(sig, procs=None):
+    for pid in ui_pids(procs):
         try:
             os.kill(pid, sig)
         except ProcessLookupError:
@@ -606,6 +771,132 @@ def signal_ui(sig):
 
 def log(msg):
     print(msg, flush=True)
+
+
+def is_update(argv, commands):
+    """Is this the firmware updater itself, not just something that mentions it?"""
+    names = [os.path.basename(a) for a in argv[:3]] + ["", "", ""]
+    if names[0] in SHELLS:
+        names = names[1:]
+    return names[0] in commands or (
+        names[0] == "ubnt-systool" and names[1] == "fwupdate" and "fwupdate" in commands)
+
+
+def update_status(lock=FW_LOCK):
+    """(pid, stage) if the console says an update is under way, else None.
+
+    Only ever reads: taking the lock to test it could upset a real update.
+    """
+    try:
+        with open(lock) as f:
+            pid = int(f.read(40).split()[0])
+        if pid <= 0 or not os.path.exists("/proc/%d" % pid):
+            return None  # left over from an earlier run
+        with open(os.path.join(os.path.dirname(lock), "fwupdate.status.%d" % pid)) as f:
+            stage = f.read(80).strip()
+    except (OSError, ValueError, IndexError):
+        return None
+    if not stage or stage in ("failed", "invalid"):
+        return None
+    return pid, stage
+
+
+class Updater:
+    """Spots a firmware update, so Gubbins can say bye and get out of its way.
+
+    step() returns None (carry on), "intro" (play the animation) or "away"
+    (leave the screen to the stock UI).
+    """
+
+    def __init__(self, cfg, logfile=None, lock=FW_LOCK):
+        self.lock = lock
+        self.stage = None  # what the console says it's doing
+        self.commands = [str(c) for c in cfg["update_commands"]]
+        self.secs = min(60, max(0, float(cfg["update_secs"])))
+        self.logfile = logfile
+        self.noted = set()
+        self.ignored = set()
+        self.matched = set()
+        self.first = self.since = self.last = None
+
+    def record(self, line):
+        if not self.logfile:
+            return
+        try:
+            if not os.path.exists(self.logfile) or os.path.getsize(self.logfile) < 50000:
+                with open(self.logfile, "a") as f:
+                    f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line))
+        except OSError:
+            pass
+
+    def note(self, procs):
+        """Keep a short record of firmware-ish commands, to check the detection."""
+        for pid, argv in procs:
+            line = " ".join(argv)[:200]
+            if (line in self.noted or len(self.noted) >= 100
+                    or not re.search("upgrad|fwupd|fwupgrade|firmware", line, re.I)):
+                continue
+            self.noted.add(line)
+            self.record(line)
+
+    def step(self, procs, now):
+        self.note(procs)
+        hits = {" ".join(argv) for pid, argv in procs if is_update(argv, self.commands)}
+        status = update_status(self.lock) if self.commands else None
+        stage = status[1] if status else None
+        if status:
+            hits.add("updater status, process %d" % status[0])
+        if stage and stage != self.stage:
+            self.record("stage: %s" % stage)
+        self.stage = stage
+        hits -= self.ignored
+        if hits:
+            self.matched |= hits
+            self.last = now
+            if self.first is None:
+                self.first = now
+            if self.since is None and now - self.first >= 3:  # not just a quick check
+                self.since = now
+                log("Firmware update spotted: %s" % sorted(hits)[0][:200])
+        elif self.since is None:
+            self.first, self.matched = None, set()
+        if self.since is None:
+            return None
+        if now - self.last >= UPDATE_GONE_SECS:
+            log("The updater has gone and we're still here. Carrying on.")
+        elif now - self.since >= UPDATE_MAX_SECS:
+            log("That's been running too long to be an update. Ignoring it.")
+            self.ignored |= self.matched
+        else:
+            # nothing is being written yet while it downloads, so he can stay for that
+            staying = now - self.since < self.secs or self.stage == "downloading"
+            return "intro" if staying else "away"
+        self.first = self.since = None
+        self.matched = set()
+        return None
+
+
+def boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def firmware():
+    """The console's firmware version, such as 6.0.17, or None."""
+    sources = [lambda: subprocess.run(["ubnt-device-info", "firmware"], capture_output=True,
+                                      text=True, timeout=10).stdout,
+               lambda: open("/usr/lib/version").read(200)]
+    for read in sources:
+        try:
+            m = re.search(r"\d+\.\d+\.\d+", read())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if m:
+            return m.group(0)
+    return None
 
 
 def load_json(path, fallback):
@@ -816,18 +1107,41 @@ class Brain:
         self.was_offline = False
         self.was_down = set()
         self.skin = load_skin(cfg["skin"])
+        self.updating = None  # seconds into a firmware update
+        self.update_stage = None
         self.shielded = None  # outgoing tunnel up?
         self.digging = False  # anyone tunnelled in?
         self.events = {}  # name -> (expiry, detail)
+        self.pending = (0, [])  # (expiry, names of things with an update waiting)
         self.quiet_since = None
         self.last_party = -1e9
 
     def fire(self, name, now, secs=30, detail=None):
         self.events[name] = (now + secs, detail)
 
+    def set_pending(self, names, now):
+        self.pending = (now + PENDING_SECS, names[:3]) if names else (0, [])
+
+    def waiting(self, now):
+        return self.pending[1] if now < self.pending[0] else []
+
     def active(self, name, now):
         e = self.events.get(name)
         return e if e and now < e[0] else None
+
+    def booted(self, boot, version, now):
+        """Compare with last time. A new boot ID means the gateway restarted."""
+        old_boot, old_version = self.state.get("boot_id"), self.state.get("firmware")
+        updated = bool(version and old_version and version != old_version)
+        if updated or (boot and old_boot and boot != old_boot):
+            self.fire("wake", now, WAKE_SECS)
+        if updated:
+            log("Firmware went from %s to %s" % (old_version, version))
+            self.fire("fresh", now, WAKE_SECS + FRESH_SECS, version)
+        if boot:
+            self.state["boot_id"] = boot
+        if version:
+            self.state["firmware"] = version
 
     def roll(self, day):
         if day != self.state["day"]:
@@ -958,6 +1272,8 @@ class Brain:
                 stage = "baby"
         if self.active("egg", now):
             stage, hatch, kind = "egg", 1 - (self.events["egg"][0] - now) / 20, None
+        if self.skin.get("outfit"):
+            stage = "adult"
         v = {"girth": self.girth(), "hat": kind, "stage": stage, "hatch": hatch,
              "age_days": age / 86400 if cfg["evolution"] else 0, "skin": self.skin,
              "occasion": occasion, "dim": cfg["night_brightness"] if night else None,
@@ -972,13 +1288,50 @@ class Brain:
             v["caption"] = caption or LINES[mood][int(now // 8) % len(LINES[mood])]
             return v
 
+        wake = self.active("wake", now)
         message = self.active("msg", now)
         stranger = self.active("stranger", now)
         newip = self.active("newip", now)
         report = self.active("report", now)
+        def quiet_kit():  # nothing held or worn while he's busy with these
+            v.update(shield=False, shovel=False, hat=None, occasion=None)
+
+        fake_update = self.active("update", now)
+        if self.updating is not None or fake_update:
+            secs = max(1.0, min(60.0, float(cfg["update_secs"])))
+            done = self.updating
+            if done is None:
+                done = secs - (fake_update[0] - now)
+            pages = ["UPDATE TIME!", "HOLD MY CABLE", "DON'T UNPLUG!", "SEE YOU SOON"]
+            fw_stage = None if self.updating is None else self.update_stage
+            caption = pages[max(0, min(int(done * 4 / secs), 3))]
+            if fw_stage == "downloading":
+                waits = ("DOWNLOADING", "HOLD MY CABLE", "DOWNLOADING", "DON'T UNPLUG!")
+                caption = pages[0] if done < 3 else waits[int(done // 3 - 1) % 4]
+            elif fw_stage in STAGES and caption == pages[1]:
+                caption = STAGES[fw_stage]
+            quiet_kit()
+            v.update(bar=("UPDATE", None), dim=None,
+                     hat="hardhat" if stage != "egg" else None)
+            return pick("update", caption)
         if offline_for is not None or self.active("ghost", now):
             secs = offline_for if offline_for is not None else 83
             return pick("ghost", "NO INTERNET" if slot % 2 else fmt_gone(secs))
+        if wake:
+            done = WAKE_SECS - (wake[0] - now)
+            for until, mood, caption, antic in (
+                    (4, "sleep", "ZZZ...", None), (6.5, "sleep", "WHA...?", "peek"),
+                    (9, "chill", "YAAAWN", "yawn"), (12, "chill", "STREEETCH", "stretch"),
+                    (15, "chill", "COFFEE FIRST", "coffee"),
+                    (WAKE_SECS + 1, "party", "I'M BACK!", None)):
+                if done < until:
+                    break
+            quiet_kit()
+            v.update(antic=antic, bar=("BOOT", done / (WAKE_SECS - 2)))
+            if done < 3:  # lights come up gently
+                level = (.25, .5, .75)[max(0, int(done))]
+                v["dim"] = min(level, v["dim"] or 1)
+            return pick(mood, caption)
         if message:
             text = message[1]
             if len(text) > 14:
@@ -1002,6 +1355,10 @@ class Brain:
         if newip:
             tail = "ENDS ." + ".".join(str(newip[1]).split(".")[-2:])
             return pick("newip", tail if slot % 2 else "NEW ADDRESS!")
+        fresh = self.active("fresh", now)
+        if fresh:
+            number = "NOW ON %s" % fresh[1]
+            return pick("fresh", number if slot % 2 else "NEW FIRMWARE!")
         if report:
             n = self.state["outages"]
             pages = ["TODAY'S REPORT", fmt_eaten(self.state["eaten"]),
@@ -1040,6 +1397,9 @@ class Brain:
             v["caption"] = greeting
         elif stage == "egg":
             v["caption"] = "HATCHING..."
+        elif page == 5 and self.waiting(now):
+            names = self.waiting(now)
+            v["caption"] = names[int(now // 48) % len(names)]
         elif page == 1:
             v["caption"] = calm
         elif page == 3:
@@ -1111,7 +1471,15 @@ def send_command(words, folder):
     print("Sent.")
 
 
-def read_command(brain, now):
+def reload_config(brain, folder):
+    """Pick up a changed config.json without restarting (the menu does this)."""
+    saved = load_json(os.path.join(folder, "config.json"), {})
+    if saved:  # an unreadable file leaves things as they were
+        brain.cfg.update(dict(DEFAULTS, **saved))
+        brain.skin = load_skin(brain.cfg["skin"])
+
+
+def read_command(brain, now, folder=None):
     if not os.path.exists(CMD_FILE):
         return
     cmd = load_json(CMD_FILE, {})
@@ -1125,12 +1493,24 @@ def read_command(brain, now):
         brain.fire("msg", now, msg_secs(text), text)
     elif name == "skin":
         brain.skin = load_skin(cmd.get("name"))
+    elif name == "config" and folder:
+        reload_config(brain, folder)
     elif name == "stranger":
         brain.fire(name, now, 20, "192.168.1.42")
     elif name == "newip":
         brain.fire(name, now, 20, "203.0.113.42")
     elif name == "report":
         brain.fire(name, now, REPORT_SECS)
+    elif name == "boot":
+        brain.fire("wake", now, WAKE_SECS)
+    elif name == "update":
+        brain.fire(name, now, max(1.0, min(60.0, float(brain.cfg["update_secs"]))))
+    elif name == "fresh":
+        brain.fire(name, now, 20, brain.state.get("firmware") or "9.9.9")
+    elif name == "pending":  # the menu page saw an update waiting in UniFi
+        names = cmd.get("names")
+        names = names if isinstance(names, list) else []
+        brain.set_pending([clean_text(str(n))[:14] for n in names if clean_text(str(n))], now)
     elif name in TESTS:
         brain.fire(name, now, 20)
 
@@ -1185,15 +1565,34 @@ def main():
     start = last_sample = last_route = last_save = time.monotonic()
     last_check = -1e9
     temp = None
+    updater = Updater(cfg, os.path.join(args.dir, "update.log"))
+    away = False  # screen handed to the stock UI during an update
+    light = Backlight(args.dir, real and not args.demo)
+    phase = None
     try:
+        if not args.demo:
+            brain.booted(boot_id(), firmware(), time.monotonic())
+            save_json(state_path, state)  # so a power cut can't replay the wake-up
         while True:
             now = time.monotonic()
             if now - last_check >= 2:
-                if real:
-                    signal_ui(signal.SIGSTOP)  # also catches udr-ui if it restarts
+                procs = processes()
+                phase = None if args.demo else updater.step(procs, now)
+                if phase == "away" and not away:
+                    away = True
+                    os.pwrite(fd, original, 0)
+                    save_json(state_path, state)
+                    log("Handing the screen back for the update")
+                elif away and phase != "away":
+                    away = False
+                    original = os.pread(fd, W * H * 2, 0)
+                if real:  # STOP also catches udr-ui if it restarts
+                    signal_ui(signal.SIGCONT if away else signal.SIGSTOP, procs)
                 temp = cpu_temp()
                 last_check = now
-            read_command(brain, now)
+            read_command(brain, now, args.dir)
+            brain.updating = now - updater.since if phase == "intro" else None
+            brain.update_stage = updater.stage
             if args.demo:
                 view, down, up, ping = demo_view(now - start)
                 view.setdefault("skin", brain.skin)
@@ -1230,7 +1629,10 @@ def main():
                 if now - last_save >= 300:  # gentle on the internal storage
                     save_json(state_path, state)
                     last_save = now
-            os.pwrite(fd, render(view, now - start, down, up, temp, ping), 0)
+            if not away:
+                os.pwrite(fd, render(view, now - start, down, up, temp, ping), 0)
+            light.set(not away and brain.cfg["night_screen_off"] and view.get("mood") == "sleep"
+                      and bool(view.get("dim")))
             time.sleep(0.25)
     except KeyboardInterrupt:
         pass
@@ -1238,8 +1640,10 @@ def main():
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)
         try:
-            os.pwrite(fd, original, 0)
+            if not away:  # mid-update, the screen is the stock UI's business
+                os.pwrite(fd, original, 0)
         finally:
+            light.restore()
             if real:
                 signal_ui(signal.SIGCONT)
             os.close(fd)
@@ -1262,6 +1666,11 @@ DEMO = [
     ("chill", "HAPPY NEW YEAR", {"occasion": "newyear"}),
     ("chill", "12 DAYS CALM", {"age_days": 120}),
     ("chill", "240GB EATEN", {"girth": 5}), ("sleep", "OFF SHIFT", {"dim": 0.25}),
+    ("sleep", "WHA...?", {"antic": "peek", "bar": ("BOOT", .3)}),
+    ("chill", "STREEETCH", {"antic": "stretch", "bar": ("BOOT", .6)}),
+    ("chill", "COFFEE FIRST", {"antic": "coffee", "bar": ("BOOT", .85)}),
+    ("update", "DON'T UNPLUG!", {"hat": "hardhat", "bar": ("UPDATE", None)}),
+    ("fresh", "NEW FIRMWARE!", {}),
 ]
 
 

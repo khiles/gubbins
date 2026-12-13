@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gubbins</title>
+  <link rel="stylesheet" href="panel.css">
+  <script defer src="panel.js"></script>
+</head>
+<body>
+  <main>
+    <p id="blocked" class="notice" hidden></p>
+
+    <div id="menu" hidden>
+      <header>
+        <div class="shell"><img id="screen" alt="What the gateway's screen shows right now" width="160" height="80"></div>
+        <div class="power">
+          <p id="state" class="state"></p>
+          <div class="row">
+            <button type="button" data-power="start" id="start">Bring him back</button>
+            <button type="button" data-power="restart" id="restart">Restart</button>
+            <button type="button" data-power="stop" id="stop">Normal screen</button>
+          </div>
+        </div>
+      </header>
+      <p id="problem" class="notice" hidden></p>
+
+      <section>
+        <h2>Tell him something</h2>
+        <form id="say" class="row">
+          <input id="words" maxlength="160" placeholder="KETTLE'S ON" autocomplete="off" aria-label="Message">
+          <button class="primary">Say it</button>
+        </form>
+        <p class="hint">Over 14 characters scrolls past.</p>
+      </section>
+
+      <section>
+        <h2>Wardrobe</h2>
+        <div id="skins" class="skins"></div>
+      </section>
+
+      <section>
+        <h2>Make him do a thing</h2>
+        <div id="tests" class="tests"></div>
+        <p class="hint">Pretend only. Nothing on your network changes.</p>
+      </section>
+
+      <details>
+        <summary>Habits</summary>
+        <form id="settings">
+          <label>Bedtime <input type="time" name="night_start" required></label>
+          <label>Wake time <input type="time" name="night_end" required></label>
+          <label>Night brightness <input type="range" name="night_brightness" min="0.05" max="1" step="0.05"></label>
+          <label>Daily report (empty for none) <input type="time" name="report_time"></label>
+          <label>Hat
+            <select name="hat">
+              <option value="auto">Seasonal</option>
+              <option value="none">Never</option>
+              <option value="santa">Santa</option>
+              <option value="party">Party</option>
+            </select>
+          </label>
+          <label class="tick">Screen off while he sleeps <input type="checkbox" name="night_screen_off"></label>
+          <label class="tick">Grows up over time <input type="checkbox" name="evolution"></label>
+          <label class="tick">Celebrates occasions <input type="checkbox" name="occasions"></label>
+          <label>Dozes below (Mbps) <input type="number" name="quiet_mbps" min="0" step="any" required></label>
+          <label>Busy from (Mbps) <input type="number" name="busy_mbps" min="0.1" step="any" required></label>
+          <label>Panics from (Mbps) <input type="number" name="panic_mbps" min="0.1" step="any" required></label>
+          <label>Queasy from ping (ms) <input type="number" name="lag_ms" min="1" step="any" required></label>
+          <button class="primary">Save habits</button>
+        </form>
+      </details>
+
+      <details>
+        <summary>Keeping an eye on</summary>
+        <div id="services"></div>
+        <p class="hint">Ping takes an address. TCP takes address:port. Web takes a full https:// link. He shows the first 8 letters of a name.</p>
+        <div class="row">
+          <button type="button" id="add">Add one</button>
+          <button type="button" id="keep" class="primary">Save list</button>
+        </div>
+      </details>
+    </div>
+  </main>
+  <p id="toast" role="status" aria-live="polite"></p>
+</body>
+</html>
